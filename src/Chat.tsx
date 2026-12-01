@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { collection, query, orderBy, limit, onSnapshot, doc, updateDoc } from 'firebase/firestore';
-import { db } from './firebase';
+import { auth, db } from './firebase';
+import { sendPushToPartner } from './notifications';
 import { CornerDownRight, Send, X, Gift, Image as ImageIcon, MessageSquare } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 
@@ -17,11 +18,9 @@ export default function Chat({ userName, coupleId, coupleData }: ChatProps) {
   const [replyingTo, setReplyingTo] = useState<string | null>(null);
   const [replyText, setReplyText] = useState('');
 
-  // Scheda attiva: Bacheca oppure Foto inviate col cuore
   const [activeTab, setActiveTab] = useState<'bacheca' | 'foto'>('bacheca');
   const [selectedPhotoMsg, setSelectedPhotoMsg] = useState<any | null>(null);
 
-  // Stati per il regalo
   const [giftPopup, setGiftPopup] = useState<any | null>(null);
   const [isGiftOpened, setIsGiftOpened] = useState(false);
 
@@ -30,7 +29,6 @@ export default function Chat({ userName, coupleId, coupleData }: ChatProps) {
 
   const isLegacy = coupleId === 'TIZZI-SOFIA' || coupleData?.isLegacy === true;
 
-  // Ascolto dei messaggi dalla stanza privata della coppia
   useEffect(() => {
     if (!coupleId) return;
 
@@ -43,7 +41,6 @@ export default function Chat({ userName, coupleId, coupleData }: ChatProps) {
       const fetched = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
       setChatMessages(fetched.reverse());
 
-      // Rilevamento di un nuovo messaggio per attivare il pacco regalo
       if (!isInitialMount.current) {
         snapshot.docChanges().forEach((change) => {
           if (change.type === 'added') {
@@ -69,6 +66,7 @@ export default function Chat({ userName, coupleId, coupleData }: ChatProps) {
 
   const handleReplySubmit = async (msgId: string) => {
     if (!replyText.trim() || !coupleId) return;
+    const cleanReply = replyText.trim();
     try {
       const msgDocRef = isLegacy
         ? doc(db, 'messages', msgId)
@@ -77,9 +75,18 @@ export default function Chat({ userName, coupleId, coupleData }: ChatProps) {
       await updateDoc(msgDocRef, {
         reply: {
           sender: userName,
-          text: replyText.trim(),
+          text: cleanReply,
         },
       });
+
+      sendPushToPartner({
+        coupleData,
+        senderId: auth.currentUser?.uid,
+        title: `Risposta da ${userName} 💬`,
+        body: cleanReply,
+        url: '/chat',
+      });
+
       setReplyingTo(null);
       setReplyText('');
     } catch (error) {
@@ -100,7 +107,6 @@ export default function Chat({ userName, coupleId, coupleData }: ChatProps) {
   };
 
   const displayMessages = chatMessages.filter((m) => m.img || m.text);
-  // Tutte le foto inviate con il cuore (dalla più recente alla più vecchia)
   const photoMessages = [...chatMessages].filter((m) => m.img).reverse();
 
   return (
@@ -136,7 +142,6 @@ export default function Chat({ userName, coupleId, coupleData }: ChatProps) {
       </div>
 
       {activeTab === 'bacheca' ? (
-        /* VISTA 1: BACHECA MESSAGGI */
         <div className="flex-1 overflow-y-auto p-4 space-y-6 pb-28 scroll-smooth">
           {displayMessages.length >= msgLimit && (
             <div className="text-center py-2">
@@ -171,7 +176,6 @@ export default function Chat({ userName, coupleId, coupleData }: ChatProps) {
                 <div className={`flex flex-col ${isMe ? 'items-end' : 'items-start'} relative group`}>
                   <span className="text-[9px] opacity-50 mb-1 px-1 font-semibold">{m.sender}</span>
 
-                  {/* Bolla del messaggio */}
                   <div
                     className={`p-3 rounded-2xl border backdrop-blur-sm relative min-w-[120px] max-w-[80%] ${
                       isMe
@@ -191,7 +195,6 @@ export default function Chat({ userName, coupleId, coupleData }: ChatProps) {
 
                     <span className="block text-[8px] opacity-40 mt-2 font-mono">{timeStr}</span>
 
-                    {/* Sezione Risposta Incollata */}
                     {m.reply && (
                       <div
                         className={`mt-3 pt-2 border-t border-white/20 text-left ${
@@ -206,7 +209,6 @@ export default function Chat({ userName, coupleId, coupleData }: ChatProps) {
                     )}
                   </div>
 
-                  {/* Pulsante per rispondere */}
                   {!m.reply && (
                     <div className={`mt-1 flex flex-col ${isMe ? 'items-end' : 'items-start'}`}>
                       {replyingTo === m.id ? (
@@ -251,7 +253,6 @@ export default function Chat({ userName, coupleId, coupleData }: ChatProps) {
           <div ref={chatEndRef} />
         </div>
       ) : (
-        /* VISTA 2: FOTO INVIATE COL CUORE */
         <div className="flex-1 overflow-y-auto p-4 pb-28">
           {photoMessages.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-64 text-center opacity-50">
@@ -289,10 +290,8 @@ export default function Chat({ userName, coupleId, coupleData }: ChatProps) {
         </div>
       )}
 
-      {/* MODALI GLOBALI SOPRA LA BARRA INFERIORE */}
       {createPortal(
         <>
-          {/* Modale Ingrandimento Foto */}
           <AnimatePresence>
             {selectedPhotoMsg && (
               <motion.div
@@ -340,7 +339,6 @@ export default function Chat({ userName, coupleId, coupleData }: ChatProps) {
             )}
           </AnimatePresence>
 
-          {/* Pop-up Regalo */}
           <AnimatePresence>
             {giftPopup && (
               <motion.div

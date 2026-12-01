@@ -4,6 +4,7 @@ import { doc, updateDoc } from 'firebase/firestore';
 import { ref, uploadBytes, getDownloadURL } from 'firebase/storage';
 import { motion, AnimatePresence } from 'framer-motion';
 import { auth, db, storage } from './firebase';
+import { enablePushNotifications, sendTestPush } from './notifications';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -31,6 +32,30 @@ export default function SettingsModal({
   const [saving, setSaving] = useState(false);
   const [copied, setCopied] = useState(false);
   const [statusMsg, setStatusMsg] = useState('');
+  const [notifLoading, setNotifLoading] = useState(false);
+  const [notifMsg, setNotifMsg] = useState('');
+
+  const mySavedToken: string | undefined = coupleData?.fcmTokens?.[user.uid];
+
+  const handleEnableNotifications = async () => {
+    setNotifLoading(true);
+    setNotifMsg('');
+    const res = await enablePushNotifications(user.uid, coupleId);
+    setNotifMsg(res.message);
+    setNotifLoading(false);
+  };
+
+  const handleTestNotification = async () => {
+    if (!mySavedToken) return;
+    setNotifLoading(true);
+    const ok = await sendTestPush(mySavedToken, userName);
+    setNotifMsg(
+      ok
+        ? 'Notifica di test inviata! Controlla la barra del telefono.'
+        : 'Errore invio test: controlla le variabili su Vercel.'
+    );
+    setNotifLoading(false);
+  };
 
   const handleCopyCode = () => {
     navigator.clipboard.writeText(coupleId);
@@ -117,7 +142,6 @@ export default function SettingsModal({
             onClick={(e) => e.stopPropagation()}
             className="w-full max-w-sm max-h-[85vh] overflow-y-auto bg-zinc-900/95 border border-white/15 rounded-3xl p-5 text-white shadow-2xl space-y-5"
           >
-            {/* Intestazione */}
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <h2 className="text-lg font-bold">Impostazioni</h2>
               <button
@@ -133,6 +157,48 @@ export default function SettingsModal({
                 {statusMsg}
               </div>
             )}
+
+            {/* Notifiche Push */}
+            <div className="bg-white/5 border border-white/10 rounded-2xl p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <p className="text-xs font-semibold text-white/90">Notifiche Push</p>
+                {mySavedToken && (
+                  <span className="text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-full font-bold">
+                    Attive
+                  </span>
+                )}
+              </div>
+
+              <button
+                type="button"
+                onClick={handleEnableNotifications}
+                disabled={notifLoading}
+                className="w-full py-2.5 px-4 rounded-xl bg-red-600 hover:bg-red-500 text-center text-xs font-bold active:scale-95 transition disabled:opacity-50"
+              >
+                {notifLoading
+                  ? 'Configurazione...'
+                  : mySavedToken
+                    ? '🔔 Aggiorna notifiche su questo telefono'
+                    : '🔔 Attiva Notifiche Push'}
+              </button>
+
+              {mySavedToken && (
+                <button
+                  type="button"
+                  onClick={handleTestNotification}
+                  disabled={notifLoading}
+                  className="w-full py-2 px-3 rounded-xl bg-white/10 hover:bg-white/15 text-center text-[11px] font-semibold transition"
+                >
+                  Invia notifica di test
+                </button>
+              )}
+
+              {notifMsg && (
+                <p className="text-[11px] text-amber-200 leading-snug bg-black/30 p-2 rounded-xl">
+                  {notifMsg}
+                </p>
+              )}
+            </div>
 
             {/* Codice Coppia */}
             <div className="bg-white/5 border border-white/10 rounded-2xl p-3.5">

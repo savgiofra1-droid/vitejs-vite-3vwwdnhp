@@ -4,6 +4,7 @@ import { Sparkles, Lock, Send, Calendar, Heart, Search } from 'lucide-react';
 import { collection, doc, onSnapshot, updateDoc } from 'firebase/firestore';
 import { db } from './firebase';
 import { getTodayQuestionInfo } from './dailyQuestions';
+import { sendPushToPartner } from './notifications';
 
 const MOOD_PRESETS = [
   { emoji: '🥺', label: 'Mi manchi' },
@@ -58,7 +59,6 @@ export default function Diario({
     }
   }, [myMood?.note]);
 
-  // Carica SOLO le domande a cui almeno uno dei due ha già risposto
   useEffect(() => {
     if (!coupleId) return;
 
@@ -112,6 +112,14 @@ export default function Diario({
           name: activeUserName,
           updatedAt: new Date().toISOString(),
         },
+      });
+
+      sendPushToPartner({
+        coupleData,
+        senderId: userId,
+        title: `${activeUserName} ${emoji}`,
+        body: noteInput.trim() ? `${label}: "${noteInput.trim()}"` : `Nuovo mood: ${label}`,
+        url: '/diario',
       });
     } catch (err) {
       console.error('Errore aggiornamento mood:', err);
@@ -167,7 +175,6 @@ export default function Diario({
 
   return (
     <div className="flex flex-col h-full p-4 pt-16 overflow-y-auto pb-28 text-white space-y-6">
-      {/* Intestazione */}
       <div className="text-center">
         <h2 className="text-2xl font-bold uppercase tracking-widest italic text-red-400 drop-shadow-md">
           Diario
@@ -185,7 +192,6 @@ export default function Diario({
         </div>
 
         <div className="grid grid-cols-2 gap-3">
-          {/* Il mio stato */}
           <div className="bg-red-600/15 border border-red-500/30 rounded-2xl p-3 flex flex-col items-center text-center">
             <span className="text-[10px] font-bold uppercase tracking-wider text-red-300 mb-1">
               {activeUserName} (Tu)
@@ -206,7 +212,6 @@ export default function Diario({
             )}
           </div>
 
-          {/* Stato del Partner */}
           <div className="bg-white/5 border border-white/10 rounded-2xl p-3 flex flex-col items-center text-center">
             <span className="text-[10px] font-bold uppercase tracking-wider text-white/60 mb-1">
               {partnerMood?.name || partnerFallbackName}
@@ -228,7 +233,6 @@ export default function Diario({
           </div>
         </div>
 
-        {/* Griglia selezione veloce Mood */}
         <div>
           <p className="text-[10px] uppercase tracking-wider text-white/50 mb-2 font-semibold">
             Aggiorna il tuo mood con un tocco:
@@ -258,7 +262,6 @@ export default function Diario({
           </div>
         </div>
 
-        {/* Nota personalizzata veloce */}
         <form onSubmit={handleSaveMoodNote} className="flex gap-2 pt-1">
           <input
             type="text"
@@ -338,7 +341,6 @@ export default function Diario({
                   <p className="text-sm font-bold text-white leading-snug">{item.question}</p>
 
                   <div className="space-y-2 pt-1">
-                    {/* Risposta mia */}
                     <div className="bg-white/5 border border-white/10 rounded-2xl p-2.5">
                       <span className="block text-[10px] font-bold text-red-300 uppercase mb-0.5">
                         {activeUserName}
@@ -350,7 +352,6 @@ export default function Diario({
                       </p>
                     </div>
 
-                    {/* Risposta partner */}
                     <div className="bg-white/5 border border-white/10 rounded-2xl p-2.5">
                       <span className="block text-[10px] font-bold text-amber-300 uppercase mb-0.5">
                         {partnerAns?.name || partnerFallbackName}

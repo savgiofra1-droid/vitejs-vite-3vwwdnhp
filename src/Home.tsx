@@ -25,6 +25,7 @@ import {
 import { ref, uploadString, getDownloadURL } from 'firebase/storage';
 import { db, storage } from './firebase';
 import { getTodayQuestionInfo } from './dailyQuestions';
+import { sendPushToPartner } from './notifications';
 
 interface CountdownItem {
   id: string;
@@ -71,7 +72,7 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
     return () => clearInterval(timer);
   }, []);
 
-  // Ascolto Countdown Multipli (con migrazione automatica del vecchio countdown singolo)
+  // Ascolto Countdown Multipli
   useEffect(() => {
     if (!coupleId) return;
     const countdownsRef = isLegacy
@@ -83,7 +84,6 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
         const items = docSnap.data()?.items || [];
         setCountdowns(items);
       } else if (isLegacy) {
-        // Recupera il vecchio countdown singolo se presente e lo porta nella nuova lista
         try {
           const oldSnap = await getDoc(doc(db, 'settings', 'countdown'));
           if (oldSnap.exists() && oldSnap.data()?.title) {
@@ -138,7 +138,6 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
   const openEditCountdown = (item: CountdownItem) => {
     setEditingCountdownId(item.id);
     setCdTitleInput(item.title);
-    // Converte "YYYY-MM-DD HH:MM" in "YYYY-MM-DDTHH:MM" per l'input datetime-local
     setCdDateInput(item.date ? item.date.replace(' ', 'T').slice(0, 16) : '');
     setIsCountdownModalOpen(true);
   };
@@ -195,7 +194,6 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
 
   const getCountdownString = (dateStr: string) => {
     if (!dateStr) return '--g --o --m --s';
-    // Compatibile con Safari iOS e Chrome
     const isoReady = dateStr.includes('T') ? dateStr : dateStr.replace(' ', 'T');
     const target = new Date(isoReady);
     if (isNaN(target.getTime())) return '--g --o --m --s';
@@ -239,6 +237,15 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
         },
         { merge: true }
       );
+
+      sendPushToPartner({
+        coupleData,
+        senderId: userId,
+        title: 'Domanda del Giorno ✨',
+        body: `${activeUserName} ha risposto! Rispondi anche tu per sbloccare.`,
+        url: '/',
+      });
+
       setIsEditingMyAnswer(false);
     } catch (err) {
       console.error('Errore salvataggio risposta:', err);
@@ -301,6 +308,18 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
         timestamp: serverTimestamp(),
       });
 
+      sendPushToPartner({
+        coupleData,
+        senderId: userId,
+        title: `${activeUserName} ❤️`,
+        body: msgText
+          ? msgText
+          : imgData
+            ? 'Ti ha inviato una foto!'
+            : 'Ti ha mandato un cuore!',
+        url: msgText || imgData ? '/chat' : '/',
+      });
+
       setTempImg(null);
       setTextMsg('');
       setShowOptions(false);
@@ -311,7 +330,6 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
     }
   };
 
-  // Calcolo statistiche cuori (case-insensitive e senza limite a 60)
   const oggiStr = new Date().toLocaleDateString();
   const messaggiOggi = messages.filter((m: any) =>
     m.timestamp?.toDate ? m.timestamp.toDate().toLocaleDateString() === oggiStr : false
@@ -332,7 +350,6 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
     (m: any) => m.sender?.trim().toLowerCase() === partner2Name.trim().toLowerCase()
   ).length;
 
-  // Dati risposte Domanda del Giorno
   const answerKey = userId || activeUserName;
   const answersMap = questionDoc?.answers || {};
   const myAnswerObj = answersMap[answerKey];
@@ -342,7 +359,6 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
 
   return (
     <div className="flex flex-col h-full p-4 pt-16 overflow-y-auto pb-28 text-white">
-      {/* Tasto di ricarica sotto l'icona Impostazioni */}
       <button
         onClick={() => window.location.reload()}
         className="absolute top-12 right-3 bg-black/30 border border-white/15 w-8 h-8 rounded-full z-50 backdrop-blur-md flex items-center justify-center hover:bg-black/50 active:scale-95 transition"
@@ -404,7 +420,6 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
 
         <p className="text-sm font-bold leading-snug text-white">{todayQuestion}</p>
 
-        {/* Stato risposta del partner */}
         {!bothAnswered && partnerAnswerObj && (
           <div className="bg-amber-500/15 border border-amber-400/30 rounded-2xl p-3 flex items-center gap-2.5 text-xs text-amber-200">
             <Lock size={16} className="shrink-0 text-amber-300" />
@@ -414,7 +429,6 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
           </div>
         )}
 
-        {/* Form risposta utente oppure visualizzazione risposte */}
         {!myAnswerObj || isEditingMyAnswer ? (
           <form onSubmit={handleSaveDailyAnswer} className="flex gap-2 pt-1">
             <input
@@ -434,7 +448,6 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
           </form>
         ) : (
           <div className="space-y-2.5 pt-1">
-            {/* La mia risposta */}
             <div className="bg-white/10 border border-white/10 rounded-2xl p-3">
               <div className="flex items-center justify-between mb-1">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-red-300">
@@ -456,7 +469,6 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
               <p className="text-xs text-white/90 leading-relaxed">{myAnswerObj.text}</p>
             </div>
 
-            {/* Risposta del partner */}
             {bothAnswered ? (
               <motion.div
                 initial={{ opacity: 0, y: 6 }}
@@ -644,7 +656,6 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
       {/* MODALI GLOBALI SOPRA LA BARRA DI NAVIGAZIONE */}
       {createPortal(
         <>
-          {/* Modale Aggiungi / Modifica Countdown */}
           <AnimatePresence>
             {isCountdownModalOpen && (
               <motion.div
@@ -718,7 +729,6 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
             )}
           </AnimatePresence>
 
-          {/* Modal Visualizzazione Dettagli Attività Live */}
           <AnimatePresence>
             {selectedLiveMessage && (
               <motion.div
@@ -768,7 +778,6 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
             )}
           </AnimatePresence>
 
-          {/* Modal Invio Foto */}
           <AnimatePresence>
             {tempImg && (
               <motion.div
