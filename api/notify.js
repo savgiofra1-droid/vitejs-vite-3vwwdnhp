@@ -13,11 +13,11 @@ async function getAccessToken(clientEmail, privateKey) {
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: 'RS256', typ: 'JWT' };
   const claimSet = {
-    iss: clientEmail.trim().replace(/^["']|["']$/g, ''),
+    iss: clientEmail,
     scope: 'https://www.googleapis.com/auth/firebase.messaging',
     aud: 'https://oauth2.googleapis.com/token',
-    iat: now,
-    exp: now + 3600,
+    iat: now - 60,
+    exp: now + 3500,
   };
 
   const unsignedToken = `${base64UrlEncode(JSON.stringify(header))}.${base64UrlEncode(
@@ -40,7 +40,7 @@ async function getAccessToken(clientEmail, privateKey) {
 
   const tokenData = await tokenRes.json();
   if (!tokenData.access_token) {
-    throw new Error(`OAuth2: ${tokenData.error_description || JSON.stringify(tokenData)}`);
+    throw new Error(`OAuth2: ${tokenData.error_description || tokenData.error || JSON.stringify(tokenData)}`);
   }
   return tokenData.access_token;
 }
@@ -59,24 +59,27 @@ export default async function handler(req, res) {
       return res.status(200).json({ sent: 0, message: 'Nessun destinatario attivo' });
     }
 
-    const projectId = (process.env.FIREBASE_PROJECT_ID || '')
-      .trim()
-      .replace(/^["']|["']$/g, '');
-    const clientEmail = (process.env.FIREBASE_CLIENT_EMAIL || '')
-      .trim()
-      .replace(/^["']|["']$/g, '');
-    const rawKey = process.env.FIREBASE_PRIVATE_KEY || '';
+    let projectId = '';
+    let clientEmail = '';
+    let privateKey = '';
 
-    if (!projectId || !clientEmail || !rawKey) {
-      return res.status(500).json({
-        error: `Variabili mancanti su Vercel (ID:${!!projectId}, Email:${!!clientEmail}, Key:${!!rawKey})`,
-      });
+    if (process.env.FIREBASE_SERVICE_ACCOUNT) {
+      const sa = JSON.parse(process.env.FIREBASE_SERVICE_ACCOUNT);
+      projectId = sa.project_id || '';
+      clientEmail = sa.client_email || '';
+      privateKey = (sa.private_key || '').replace(/\\n/g, '\n');
+    } else {
+      projectId = (process.env.FIREBASE_PROJECT_ID || '').trim().replace(/^["']|["']$/g, '');
+      clientEmail = (process.env.FIREBASE_CLIENT_EMAIL || '').trim().replace(/^["']|["']$/g, '');
+      privateKey = (process.env.FIREBASE_PRIVATE_KEY || '')
+        .trim()
+        .replace(/^["']|["']$/g, '')
+        .replace(/\\n/g, '\n');
     }
 
-    const privateKey = rawKey
-      .trim()
-      .replace(/^["']|["']$/g, '')
-      .replace(/\\n/g, '\n');
+    if (!projectId || !clientEmail || !privateKey) {
+      return res.status(500).json({ error: 'Credenziali Firebase mancanti su Vercel' });
+    }
 
     const accessToken = await getAccessToken(clientEmail, privateKey);
 
@@ -98,18 +101,14 @@ export default async function handler(req, res) {
                   title: title || 'App Mi manchi ❤️',
                   body: body || 'Hai un nuovo pensiero dal tuo partner!',
                 },
-                data: {
-                  url: url || '/',
-                },
+                data: { url: url || '/' },
                 android: {
                   priority: 'high',
                   notification: { sound: 'default' },
                 },
                 apns: {
                   headers: { 'apns-priority': '10' },
-                  payload: {
-                    aps: { sound: 'default', badge: 1 },
-                  },
+                  payload: { aps: { sound: 'default', badge: 1 } },
                 },
                 webpush: {
                   fcm_options: { link: url || '/' },
