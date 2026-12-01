@@ -146,6 +146,9 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
     e.preventDefault();
     if (!coupleId || !cdTitleInput.trim() || !cdDateInput) return;
 
+    const cleanTitle = cdTitleInput.trim();
+    const isEditing = !!editingCountdownId;
+
     const countdownsRef = isLegacy
       ? doc(db, 'settings', 'countdowns')
       : doc(db, 'couples', coupleId, 'settings', 'countdowns');
@@ -154,7 +157,7 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
     if (editingCountdownId) {
       updatedList = countdowns.map((c) =>
         c.id === editingCountdownId
-          ? { ...c, title: cdTitleInput.trim(), date: cdDateInput }
+          ? { ...c, title: cleanTitle, date: cdDateInput }
           : c
       );
     } else {
@@ -162,7 +165,7 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
         ...countdowns,
         {
           id: `cd_${Date.now()}`,
-          title: cdTitleInput.trim(),
+          title: cleanTitle,
           date: cdDateInput,
         },
       ];
@@ -170,6 +173,20 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
 
     try {
       await setDoc(countdownsRef, { items: updatedList });
+
+      const formattedDate = new Date(cdDateInput).toLocaleDateString('it-IT', {
+        day: 'numeric',
+        month: 'long',
+      });
+
+      sendPushToPartner({
+        coupleData,
+        senderId: userId,
+        title: isEditing ? 'Countdown aggiornato ⏳' : 'Nuovo Countdown ⏳',
+        body: `${activeUserName} ha ${isEditing ? 'modificato' : 'aggiunto'}: "${cleanTitle}" (${formattedDate})`,
+        url: '/',
+      });
+
       setIsCountdownModalOpen(false);
     } catch (error) {
       console.error('Errore salvataggio countdown:', error);
