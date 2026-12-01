@@ -136,7 +136,7 @@ export default function SettingsModal({
             animate={{ scale: 1, y: 0 }}
             exit={{ scale: 0.95, y: 15 }}
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-sm max-h-[85vh] overflow-y-auto bg-zinc-900/95 border border-white/15 rounded-3xl p-5 text-white shadow-2xl space-y-5"
+            className="w-full max-w-sm max-h-[85vh] overflow-y-auto overflow-x-hidden bg-zinc-900/95 border border-white/15 rounded-3xl p-5 text-white shadow-2xl space-y-5"
           >
             <div className="flex items-center justify-between border-b border-white/10 pb-3">
               <h2 className="text-lg font-bold">Impostazioni</h2>
@@ -248,23 +248,23 @@ export default function SettingsModal({
 
             {/* Profilo e Data */}
             <form onSubmit={handleSaveProfile} className="space-y-3">
-              <div>
+              <div className="w-full min-w-0">
                 <label className="block text-xs text-white/60 mb-1">Il tuo nome</label>
                 <input
                   type="text"
                   value={nameInput}
                   onChange={(e) => setNameInput(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/15 text-sm focus:outline-none focus:border-rose-400"
+                  className="block w-full max-w-full min-w-0 box-border px-3 py-2 rounded-xl bg-white/10 border border-white/15 text-xs text-white focus:outline-none focus:border-rose-400"
                 />
               </div>
 
-              <div>
+              <div className="w-full min-w-0 overflow-hidden">
                 <label className="block text-xs text-white/60 mb-1">Data inizio relazione</label>
                 <input
                   type="date"
                   value={startDate}
                   onChange={(e) => setStartDate(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/15 text-sm focus:outline-none focus:border-rose-400"
+                  className="block w-full max-w-full min-w-0 box-border appearance-none px-3 py-2 rounded-xl bg-white/10 border border-white/15 text-xs text-white focus:outline-none focus:border-rose-400"
                 />
               </div>
 
