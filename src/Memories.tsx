@@ -12,6 +12,9 @@ import {
   Trash2,
   Star,
   Loader2,
+  LayoutGrid,
+  List,
+  Square,
 } from 'lucide-react';
 import { collection, addDoc, onSnapshot, doc, updateDoc, deleteDoc } from 'firebase/firestore';
 import { ref, uploadString, getDownloadURL } from 'firebase/storage';
@@ -57,13 +60,22 @@ const getMeseAnno = (mem: any) => {
   }
 };
 
-// --- SOTTO-COMPONENTE MEMORY CARD (ANTEPRIMA IN GRIGLIA CON AUTOPLAY 2s) ---
+// --- SOTTO-COMPONENTE MEMORY CARD (GRIGLIA / SCHEDA GRANDE) ---
 interface MemoryCardProps {
   mem: any;
   onOpen: (mem: any) => void;
+  variant?: 'grid' | 'large';
+  userName?: string;
+  otherUser?: string;
 }
 
-const MemoryCard: React.FC<MemoryCardProps> = ({ mem, onOpen }) => {
+const MemoryCard: React.FC<MemoryCardProps> = ({
+  mem,
+  onOpen,
+  variant = 'grid',
+  userName = '',
+  otherUser = '',
+}) => {
   const [currentGridImgIndex, setCurrentGridImgIndex] = useState(0);
 
   const urls =
@@ -79,10 +91,58 @@ const MemoryCard: React.FC<MemoryCardProps> = ({ mem, onOpen }) => {
 
     const interval = setInterval(() => {
       setCurrentGridImgIndex((prevIndex) => (prevIndex + 1) % fotoCount);
-    }, 2000);
+    }, 2200);
 
     return () => clearInterval(interval);
   }, [fotoCount]);
+
+  if (variant === 'large') {
+    const myThought = mem.comments?.[userName];
+    const partnerThought = mem.comments?.[otherUser];
+
+    return (
+      <motion.div
+        whileTap={{ scale: 0.98 }}
+        onClick={() => onOpen(mem)}
+        className="rounded-3xl overflow-hidden cursor-pointer shadow-xl border border-white/15 bg-black/50 backdrop-blur-md"
+      >
+        <div className="relative aspect-[4/3] w-full bg-black">
+          <img
+            src={urls[currentGridImgIndex]}
+            alt={titolo}
+            className="w-full h-full object-cover transition-all duration-700"
+          />
+          <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-transparent to-transparent" />
+
+          {fotoCount > 1 && (
+            <div className="absolute top-3 right-3 bg-black/65 backdrop-blur-md px-2 py-1 rounded-full text-[10px] font-bold border border-white/20 flex items-center gap-1">
+              <ImageIcon size={11} /> {currentGridImgIndex + 1}/{fotoCount}
+            </div>
+          )}
+
+          <div className="absolute bottom-3 left-4 right-4">
+            <p className="text-[11px] text-red-400 font-mono font-bold">{formattaData(mem)}</p>
+            <h3 className="font-bold text-xl leading-tight text-white drop-shadow-md">{titolo}</h3>
+          </div>
+        </div>
+
+        {(myThought || partnerThought) && (
+          <div className="p-3.5 space-y-1.5 border-t border-white/10 text-xs">
+            {myThought && (
+              <p className="text-white/85 line-clamp-1">
+                <span className="font-bold text-red-300">{userName}:</span> "{myThought}"
+              </p>
+            )}
+            {partnerThought && (
+              <p className="text-white/85 line-clamp-1">
+                <span className="font-bold text-amber-300">{otherUser}:</span> "{partnerThought}"
+              </p>
+            )}
+          </div>
+        )}
+      </motion.div>
+    );
+  }
 
   return (
     <motion.div
@@ -130,6 +190,9 @@ export default function Memories({ coupleId: propCoupleId, coupleData }: Memorie
   const otherUser =
     registeredNames.find((n) => n && n !== userName) ||
     (isLegacy ? (userName === 'Tizzi' ? 'Sofia' : 'Tizzi') : 'Partner');
+
+  // Opzione di visualizzazione: Griglia, Timeline (Diario) o Schede Grandi
+  const [viewMode, setViewMode] = useState<'grid' | 'timeline' | 'cards'>('grid');
 
   const [memories, setMemories] = useState<any[]>([]);
   const [isAdding, setIsAdding] = useState(false);
@@ -451,28 +514,65 @@ export default function Memories({ coupleId: propCoupleId, coupleData }: Memorie
     }
   };
 
+  const validMemories = memories.filter((mem) => !!getCoverImg(mem));
+
   return (
     <div className="flex flex-col h-full p-4 pt-16 overflow-y-auto pb-28 text-white relative">
-      <div className="text-center mb-6">
-        <h2 className="text-2xl font-bold uppercase tracking-widest italic text-red-400 drop-shadow-md">
-          I Nostri Ricordi
-        </h2>
-        <p className="text-xs text-white/60 mt-1">Scegli un momento per riviverlo</p>
+      {/* Intestazione + Selettore Modalità di Visualizzazione */}
+      <div className="text-center mb-5 space-y-3">
+        <div>
+          <h2 className="text-2xl font-bold uppercase tracking-widest italic text-red-400 drop-shadow-md">
+            I Nostri Ricordi
+          </h2>
+          <p className="text-xs text-white/60 mt-1">Scegli un momento per riviverlo</p>
+        </div>
+
+        {/* Barra 3 Opzioni di Visualizzazione */}
+        <div className="flex bg-black/45 backdrop-blur-md p-1 rounded-2xl max-w-xs mx-auto border border-white/10">
+          <button
+            onClick={() => setViewMode('grid')}
+            className={`flex-1 py-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition ${
+              viewMode === 'grid'
+                ? 'bg-red-600 text-white shadow-md'
+                : 'text-white/60 hover:text-white'
+            }`}
+          >
+            <LayoutGrid size={13} /> Griglia
+          </button>
+          <button
+            onClick={() => setViewMode('timeline')}
+            className={`flex-1 py-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition ${
+              viewMode === 'timeline'
+                ? 'bg-red-600 text-white shadow-md'
+                : 'text-white/60 hover:text-white'
+            }`}
+          >
+            <List size={13} /> Timeline
+          </button>
+          <button
+            onClick={() => setViewMode('cards')}
+            className={`flex-1 py-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1 transition ${
+              viewMode === 'cards'
+                ? 'bg-red-600 text-white shadow-md'
+                : 'text-white/60 hover:text-white'
+            }`}
+          >
+            <Square size={13} /> Schede
+          </button>
+        </div>
       </div>
 
-      {memories.length === 0 ? (
+      {validMemories.length === 0 ? (
         <div className="flex-1 flex flex-col items-center justify-center text-center opacity-50 mt-10">
           <ImageIcon size={48} className="mb-4" />
           <p>Nessun ricordo trovato.</p>
         </div>
-      ) : (
+      ) : viewMode === 'grid' ? (
+        /* MODALITÀ 1: GRIGLIA CLASSICA A 2 COLONNE */
         <div className="grid grid-cols-2 gap-4">
           {(() => {
             let lastMeseAnno = '';
-            return memories.map((mem) => {
-              const coverImg = getCoverImg(mem);
-              if (!coverImg) return null;
-
+            return validMemories.map((mem) => {
               const meseAnnoCorrente = getMeseAnno(mem);
               const mostraIntestazione = meseAnnoCorrente !== lastMeseAnno;
               lastMeseAnno = meseAnnoCorrente;
@@ -487,11 +587,81 @@ export default function Memories({ coupleId: propCoupleId, coupleData }: Memorie
                     </div>
                   )}
 
-                  <MemoryCard mem={mem} onOpen={apriRicordo} />
+                  <MemoryCard mem={mem} onOpen={apriRicordo} variant="grid" />
                 </React.Fragment>
               );
             });
           })()}
+        </div>
+      ) : viewMode === 'timeline' ? (
+        /* MODALITÀ 2: TIMELINE CRONOLOGICA */
+        <div className="relative pl-6 border-l-2 border-red-500/40 space-y-5 ml-2">
+          {validMemories.map((mem) => {
+            const cover = getCoverImg(mem);
+            const count =
+              mem.imgUrls && Array.isArray(mem.imgUrls) && mem.imgUrls.length > 0
+                ? mem.imgUrls.length
+                : 1;
+            const myNote = mem.comments?.[userName];
+            const partnerNote = mem.comments?.[otherUser];
+
+            return (
+              <motion.div
+                key={mem.id}
+                whileTap={{ scale: 0.98 }}
+                onClick={() => apriRicordo(mem)}
+                className="relative bg-black/45 backdrop-blur-md border border-white/10 rounded-3xl p-3 flex gap-3.5 items-center cursor-pointer hover:bg-white/5 transition"
+              >
+                {/* Pallino sulla linea temporale */}
+                <span className="absolute -left-[31px] top-1/2 -translate-y-1/2 w-3.5 h-3.5 rounded-full bg-red-600 border-2 border-zinc-950 shadow-[0_0_10px_rgba(220,38,38,0.8)]" />
+
+                <div className="w-20 h-20 rounded-2xl overflow-hidden shrink-0 border border-white/10 relative">
+                  <img
+                    src={cover}
+                    alt={mem.title || 'Ricordo'}
+                    className="w-full h-full object-cover"
+                  />
+                  {count > 1 && (
+                    <span className="absolute bottom-1 right-1 bg-black/75 px-1.5 py-0.5 rounded text-[9px] font-bold">
+                      +{count - 1}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex-1 min-w-0">
+                  <p className="text-[10px] font-mono text-red-400 font-bold">
+                    {formattaData(mem)}
+                  </p>
+                  <h3 className="text-base font-bold text-white truncate">
+                    {mem.title || mem.text || 'Ricordo'}
+                  </h3>
+                  {myNote || partnerNote ? (
+                    <p className="text-xs text-white/65 italic line-clamp-2 mt-1">
+                      "{myNote || partnerNote}"
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-white/40 mt-1">
+                      Tocca per aggiungere un pensiero
+                    </p>
+                  )}
+                </div>
+              </motion.div>
+            );
+          })}
+        </div>
+      ) : (
+        /* MODALITÀ 3: SCHEDE GRANDI IMMERSIVE */
+        <div className="space-y-5">
+          {validMemories.map((mem) => (
+            <MemoryCard
+              key={mem.id}
+              mem={mem}
+              onOpen={apriRicordo}
+              variant="large"
+              userName={userName}
+              otherUser={otherUser}
+            />
+          ))}
         </div>
       )}
 

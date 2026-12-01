@@ -4,8 +4,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import { onAuthStateChanged, type User } from 'firebase/auth';
 import { collection, doc, getDoc, onSnapshot, query, orderBy } from 'firebase/firestore';
 import Home from './Home';
-import Gallery from './Gallery';
 import Memories from './Memories';
+import Diario from './Diario';
 import Chat from './Chat';
 import BottomNav from './BottomNav';
 import AuthScreen from './AuthScreen';
@@ -65,18 +65,23 @@ function AnimatedRoutes({ messages, userName, userId, setUnreadBadge, coupleId, 
           }
         />
         <Route
-          path="/gallery"
-          element={
-            <PageTransition>
-              <Gallery messages={messages} />
-            </PageTransition>
-          }
-        />
-        <Route
           path="/memories"
           element={
             <PageTransition>
               <Memories coupleId={coupleId} coupleData={coupleData} />
+            </PageTransition>
+          }
+        />
+        <Route
+          path="/diario"
+          element={
+            <PageTransition>
+              <Diario
+                userId={userId}
+                userName={userName}
+                coupleId={coupleId}
+                coupleData={coupleData}
+              />
             </PageTransition>
           }
         />
