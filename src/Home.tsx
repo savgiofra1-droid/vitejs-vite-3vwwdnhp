@@ -1,21 +1,62 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { RefreshCw, Edit2, X, ChevronRight } from 'lucide-react';
-import { collection, addDoc, serverTimestamp, doc, setDoc, onSnapshot } from 'firebase/firestore';
+import {
+  RefreshCw,
+  Edit2,
+  X,
+  ChevronRight,
+  Plus,
+  Trash2,
+  Lock,
+  Unlock,
+  Send,
+  Sparkles,
+} from 'lucide-react';
+import {
+  collection,
+  addDoc,
+  serverTimestamp,
+  doc,
+  setDoc,
+  getDoc,
+  onSnapshot,
+} from 'firebase/firestore';
 import { ref, uploadString, getDownloadURL } from 'firebase/storage';
 import { db, storage } from './firebase';
+import { getTodayQuestionInfo } from './dailyQuestions';
 
-export default function Home({ messages, userName, coupleId, coupleData }: any) {
+interface CountdownItem {
+  id: string;
+  title: string;
+  date: string;
+}
+
+export default function Home({ messages, userName, userId, coupleId, coupleData }: any) {
   const [time, setTime] = useState(new Date());
   const [tempImg, setTempImg] = useState<string | null>(null);
   const [textMsg, setTextMsg] = useState('');
   const [showOptions, setShowOptions] = useState(false);
-  const [countdown, setCountdown] = useState<{ title: string; date: string } | null>(null);
   const [selectedLiveMessage, setSelectedLiveMessage] = useState<any | null>(null);
   const [isUploading, setIsUploading] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  // Stati Countdown Multipli
+  const [countdowns, setCountdowns] = useState<CountdownItem[]>([]);
+  const [isCountdownModalOpen, setIsCountdownModalOpen] = useState(false);
+  const [editingCountdownId, setEditingCountdownId] = useState<string | null>(null);
+  const [cdTitleInput, setCdTitleInput] = useState('');
+  const [cdDateInput, setCdDateInput] = useState('');
+
+  // Stati Domanda del Giorno
+  const { dateKey, question: todayQuestion } = getTodayQuestionInfo();
+  const [questionDoc, setQuestionDoc] = useState<any>(null);
+  const [myAnswerInput, setMyAnswerInput] = useState('');
+  const [isSavingAnswer, setIsSavingAnswer] = useState(false);
+  const [isEditingMyAnswer, setIsEditingMyAnswer] = useState(false);
+
   const isLegacy = coupleId === 'TIZZI-SOFIA' || coupleData?.isLegacy === true;
+  const activeUserName = userName || localStorage.getItem('userName') || 'Utente';
 
   // Data inizio relazione dinamica dalle Impostazioni
   const startDateStr = coupleData?.startDate || '2026-03-16';
@@ -30,51 +71,136 @@ export default function Home({ messages, userName, coupleId, coupleData }: any) 
     return () => clearInterval(timer);
   }, []);
 
-  // Countdown privato per ogni coppia (mantiene quello storico per TIZZI-SOFIA)
+  // Ascolto Countdown Multipli (con migrazione automatica del vecchio countdown singolo)
   useEffect(() => {
     if (!coupleId) return;
-    const countdownRef = isLegacy
-      ? doc(db, 'settings', 'countdown')
-      : doc(db, 'couples', coupleId, 'settings', 'countdown');
+    const countdownsRef = isLegacy
+      ? doc(db, 'settings', 'countdowns')
+      : doc(db, 'couples', coupleId, 'settings', 'countdowns');
 
-    const unsubscribe = onSnapshot(countdownRef, (docSnap) => {
+    const unsubscribe = onSnapshot(countdownsRef, async (docSnap) => {
       if (docSnap.exists()) {
-        setCountdown(docSnap.data() as { title: string; date: string });
+        const items = docSnap.data()?.items || [];
+        setCountdowns(items);
+      } else if (isLegacy) {
+        // Recupera il vecchio countdown singolo se presente e lo porta nella nuova lista
+        try {
+          const oldSnap = await getDoc(doc(db, 'settings', 'countdown'));
+          if (oldSnap.exists() && oldSnap.data()?.title) {
+            const migrated: CountdownItem[] = [
+              {
+                id: 'legacy-1',
+                title: oldSnap.data().title,
+                date: oldSnap.data().date,
+              },
+            ];
+            await setDoc(countdownsRef, { items: migrated });
+            setCountdowns(migrated);
+          } else {
+            setCountdowns([]);
+          }
+        } catch (err) {
+          console.error('Errore migrazione countdown:', err);
+        }
       } else {
-        setCountdown(null);
+        setCountdowns([]);
       }
     });
+
     return () => unsubscribe();
   }, [coupleId, isLegacy]);
 
-  const handleSetCountdown = async () => {
+  // Ascolto Domanda del Giorno
+  useEffect(() => {
     if (!coupleId) return;
-    const title = prompt("Titolo dell'evento:", countdown?.title || '') || '';
-    if (!title) return;
+    const questionRef = isLegacy
+      ? doc(db, 'settings', `question_${dateKey}`)
+      : doc(db, 'couples', coupleId, 'questions', dateKey);
 
-    const date =
-      prompt(
-        "Data e ora dell'evento (Formato: YYYY-MM-DD HH:MM):",
-        countdown?.date || '2026-12-31 00:00'
-      ) || '';
-    if (title && date) {
-      try {
-        const countdownRef = isLegacy
-          ? doc(db, 'settings', 'countdown')
-          : doc(db, 'couples', coupleId, 'settings', 'countdown');
-        await setDoc(countdownRef, { title, date });
-      } catch (error) {
-        console.error('Errore salvataggio countdown:', error);
+    const unsubscribe = onSnapshot(questionRef, (snap) => {
+      if (snap.exists()) {
+        setQuestionDoc(snap.data());
+      } else {
+        setQuestionDoc(null);
       }
+    });
+
+    return () => unsubscribe();
+  }, [coupleId, isLegacy, dateKey]);
+
+  const openAddCountdown = () => {
+    setEditingCountdownId(null);
+    setCdTitleInput('');
+    setCdDateInput('');
+    setIsCountdownModalOpen(true);
+  };
+
+  const openEditCountdown = (item: CountdownItem) => {
+    setEditingCountdownId(item.id);
+    setCdTitleInput(item.title);
+    // Converte "YYYY-MM-DD HH:MM" in "YYYY-MM-DDTHH:MM" per l'input datetime-local
+    setCdDateInput(item.date ? item.date.replace(' ', 'T').slice(0, 16) : '');
+    setIsCountdownModalOpen(true);
+  };
+
+  const handleSaveCountdown = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!coupleId || !cdTitleInput.trim() || !cdDateInput) return;
+
+    const countdownsRef = isLegacy
+      ? doc(db, 'settings', 'countdowns')
+      : doc(db, 'couples', coupleId, 'settings', 'countdowns');
+
+    let updatedList: CountdownItem[];
+    if (editingCountdownId) {
+      updatedList = countdowns.map((c) =>
+        c.id === editingCountdownId
+          ? { ...c, title: cdTitleInput.trim(), date: cdDateInput }
+          : c
+      );
+    } else {
+      updatedList = [
+        ...countdowns,
+        {
+          id: `cd_${Date.now()}`,
+          title: cdTitleInput.trim(),
+          date: cdDateInput,
+        },
+      ];
+    }
+
+    try {
+      await setDoc(countdownsRef, { items: updatedList });
+      setIsCountdownModalOpen(false);
+    } catch (error) {
+      console.error('Errore salvataggio countdown:', error);
     }
   };
 
-  const getCountdownString = () => {
-    if (!countdown || !countdown.date) return '--g --o --m --s';
-    const target = new Date(countdown.date.replace(/-/g, '/'));
-    const adesso = new Date();
-    const diff = target.getTime() - adesso.getTime();
+  const handleDeleteCountdown = async (id: string) => {
+    if (!coupleId) return;
+    if (!window.confirm('Vuoi eliminare questo countdown?')) return;
 
+    const countdownsRef = isLegacy
+      ? doc(db, 'settings', 'countdowns')
+      : doc(db, 'couples', coupleId, 'settings', 'countdowns');
+
+    const updatedList = countdowns.filter((c) => c.id !== id);
+    try {
+      await setDoc(countdownsRef, { items: updatedList });
+    } catch (error) {
+      console.error('Errore eliminazione countdown:', error);
+    }
+  };
+
+  const getCountdownString = (dateStr: string) => {
+    if (!dateStr) return '--g --o --m --s';
+    // Compatibile con Safari iOS e Chrome
+    const isoReady = dateStr.includes('T') ? dateStr : dateStr.replace(' ', 'T');
+    const target = new Date(isoReady);
+    if (isNaN(target.getTime())) return '--g --o --m --s';
+
+    const diff = target.getTime() - time.getTime();
     if (diff <= 0) return 'Evento iniziato!';
 
     const gg = Math.floor(diff / (1000 * 60 * 60 * 24));
@@ -83,6 +209,42 @@ export default function Home({ messages, userName, coupleId, coupleData }: any) 
     const ss = Math.floor((diff % (1000 * 60)) / 1000);
 
     return `${gg}g ${hh}o ${mm}m ${ss}s`;
+  };
+
+  const handleSaveDailyAnswer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!coupleId || !myAnswerInput.trim()) return;
+
+    const answerKey = userId || activeUserName;
+    const questionRef = isLegacy
+      ? doc(db, 'settings', `question_${dateKey}`)
+      : doc(db, 'couples', coupleId, 'questions', dateKey);
+
+    try {
+      setIsSavingAnswer(true);
+      const existingAnswers = questionDoc?.answers || {};
+      await setDoc(
+        questionRef,
+        {
+          question: todayQuestion,
+          date: dateKey,
+          answers: {
+            ...existingAnswers,
+            [answerKey]: {
+              name: activeUserName,
+              text: myAnswerInput.trim(),
+              answeredAt: new Date().toISOString(),
+            },
+          },
+        },
+        { merge: true }
+      );
+      setIsEditingMyAnswer(false);
+    } catch (err) {
+      console.error('Errore salvataggio risposta:', err);
+    } finally {
+      setIsSavingAnswer(false);
+    }
   };
 
   const compressImage = (dataUrl: string) => {
@@ -121,8 +283,8 @@ export default function Home({ messages, userName, coupleId, coupleData }: any) 
 
       if (imgData) {
         const imgPath = isLegacy
-          ? `uploads/${Date.now()}_${userName}.jpg`
-          : `couples/${coupleId}/uploads/${Date.now()}_${userName}.jpg`;
+          ? `uploads/${Date.now()}_${activeUserName}.jpg`
+          : `couples/${coupleId}/uploads/${Date.now()}_${activeUserName}.jpg`;
         const storageRef = ref(storage, imgPath);
         await uploadString(storageRef, imgData, 'data_url');
         finalImgUrl = await getDownloadURL(storageRef);
@@ -133,7 +295,7 @@ export default function Home({ messages, userName, coupleId, coupleData }: any) 
         : collection(db, 'couples', coupleId, 'messages');
 
       await addDoc(messagesRef, {
-        sender: userName,
+        sender: activeUserName,
         img: finalImgUrl,
         text: msgText,
         timestamp: serverTimestamp(),
@@ -149,22 +311,37 @@ export default function Home({ messages, userName, coupleId, coupleData }: any) 
     }
   };
 
+  // Calcolo statistiche cuori (case-insensitive e senza limite a 60)
   const oggiStr = new Date().toLocaleDateString();
   const messaggiOggi = messages.filter((m: any) =>
     m.timestamp?.toDate ? m.timestamp.toDate().toLocaleDateString() === oggiStr : false
   ).length;
 
-  // Nomi dinamici dei due partner per i contatori
   const registeredNames: string[] = Object.values(coupleData?.memberNames || {});
-  const partner1Name = registeredNames[0] || (isLegacy ? 'Tizzi' : userName || 'Tu');
-  const partner2Name =
-    registeredNames[1] || (isLegacy ? 'Sofia' : 'Partner');
+  const partner1Name = isLegacy
+    ? 'Tizzi'
+    : registeredNames[0] || activeUserName || 'Tu';
+  const partner2Name = isLegacy
+    ? 'Sofia'
+    : registeredNames[1] || 'Partner';
 
-  const cuoriPartner1 = messages.filter((m: any) => m.sender === partner1Name).length;
-  const cuoriPartner2 = messages.filter((m: any) => m.sender === partner2Name).length;
+  const cuoriPartner1 = messages.filter(
+    (m: any) => m.sender?.trim().toLowerCase() === partner1Name.trim().toLowerCase()
+  ).length;
+  const cuoriPartner2 = messages.filter(
+    (m: any) => m.sender?.trim().toLowerCase() === partner2Name.trim().toLowerCase()
+  ).length;
+
+  // Dati risposte Domanda del Giorno
+  const answerKey = userId || activeUserName;
+  const answersMap = questionDoc?.answers || {};
+  const myAnswerObj = answersMap[answerKey];
+  const partnerEntry = Object.entries(answersMap).find(([key]) => key !== answerKey);
+  const partnerAnswerObj = partnerEntry ? (partnerEntry[1] as any) : null;
+  const bothAnswered = !!myAnswerObj && !!partnerAnswerObj;
 
   return (
-    <div className="flex flex-col h-full p-4 pt-16 overflow-y-auto pb-24 text-white">
+    <div className="flex flex-col h-full p-4 pt-16 overflow-y-auto pb-28 text-white">
       {/* Tasto di ricarica sotto l'icona Impostazioni */}
       <button
         onClick={() => window.location.reload()}
@@ -189,7 +366,7 @@ export default function Home({ messages, userName, coupleId, coupleData }: any) 
       </div>
 
       {/* Statistiche */}
-      <div className="grid grid-cols-4 gap-2 mb-6">
+      <div className="grid grid-cols-4 gap-2 mb-5">
         <div className="bg-white/10 backdrop-blur-md p-2 rounded-xl text-center border border-white/5">
           <p className="text-[9px] opacity-70">Oggi</p>
           <p className="text-lg font-bold">{messaggiOggi}</p>
@@ -208,19 +385,157 @@ export default function Home({ messages, userName, coupleId, coupleData }: any) 
         </div>
       </div>
 
-      {/* Countdown Box */}
-      <div className="bg-gradient-to-r from-red-600/20 to-purple-600/20 backdrop-blur-md p-4 rounded-3xl mb-6 border border-white/10 flex justify-between items-center">
-        <div>
-          <p className="text-[10px] uppercase opacity-70 tracking-wider">Countdown</p>
-          <p className="font-bold text-base">{countdown ? countdown.title : 'Nessun evento'}</p>
-          <p className="text-sm font-mono text-red-400 mt-0.5 font-bold">{getCountdownString()}</p>
+      {/* DOMANDA DEL GIORNO */}
+      <div className="bg-black/45 backdrop-blur-md p-4 rounded-3xl mb-5 border border-white/10 shadow-lg space-y-3">
+        <div className="flex items-center justify-between">
+          <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-widest text-amber-300">
+            <Sparkles size={13} /> Domanda del Giorno
+          </span>
+          {bothAnswered ? (
+            <span className="flex items-center gap-1 text-[10px] bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 px-2 py-0.5 rounded-full font-semibold">
+              <Unlock size={10} /> Sbloccata
+            </span>
+          ) : (
+            <span className="flex items-center gap-1 text-[10px] bg-white/10 text-white/60 px-2 py-0.5 rounded-full font-semibold">
+              <Lock size={10} /> Segreta
+            </span>
+          )}
         </div>
-        <button
-          onClick={handleSetCountdown}
-          className="p-2 bg-white/10 rounded-full hover:bg-white/20 transition-colors"
-        >
-          <Edit2 size={16} />
-        </button>
+
+        <p className="text-sm font-bold leading-snug text-white">{todayQuestion}</p>
+
+        {/* Stato risposta del partner */}
+        {!bothAnswered && partnerAnswerObj && (
+          <div className="bg-amber-500/15 border border-amber-400/30 rounded-2xl p-3 flex items-center gap-2.5 text-xs text-amber-200">
+            <Lock size={16} className="shrink-0 text-amber-300" />
+            <span>
+              <strong>{partnerAnswerObj.name || partner2Name}</strong> ha già risposto! Scrivi la tua risposta per sbloccarla.
+            </span>
+          </div>
+        )}
+
+        {/* Form risposta utente oppure visualizzazione risposte */}
+        {!myAnswerObj || isEditingMyAnswer ? (
+          <form onSubmit={handleSaveDailyAnswer} className="flex gap-2 pt-1">
+            <input
+              type="text"
+              value={myAnswerInput}
+              onChange={(e) => setMyAnswerInput(e.target.value)}
+              placeholder="Scrivi la tua risposta..."
+              className="flex-1 bg-white/10 border border-white/15 rounded-xl px-3 py-2.5 text-xs text-white placeholder-white/40 focus:outline-none focus:border-amber-400"
+            />
+            <button
+              type="submit"
+              disabled={isSavingAnswer || !myAnswerInput.trim()}
+              className="bg-amber-500 text-black font-bold px-3.5 rounded-xl text-xs flex items-center gap-1 active:scale-95 transition disabled:opacity-40"
+            >
+              <Send size={13} />
+            </button>
+          </form>
+        ) : (
+          <div className="space-y-2.5 pt-1">
+            {/* La mia risposta */}
+            <div className="bg-white/10 border border-white/10 rounded-2xl p-3">
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-red-300">
+                  {activeUserName} (Tu)
+                </span>
+                {!bothAnswered && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMyAnswerInput(myAnswerObj.text);
+                      setIsEditingMyAnswer(true);
+                    }}
+                    className="text-[10px] text-white/50 hover:text-white underline"
+                  >
+                    Modifica
+                  </button>
+                )}
+              </div>
+              <p className="text-xs text-white/90 leading-relaxed">{myAnswerObj.text}</p>
+            </div>
+
+            {/* Risposta del partner */}
+            {bothAnswered ? (
+              <motion.div
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                className="bg-gradient-to-r from-red-500/20 to-amber-500/20 border border-amber-400/30 rounded-2xl p-3"
+              >
+                <span className="block text-[10px] font-bold uppercase tracking-wider text-amber-300 mb-1">
+                  {partnerAnswerObj.name || partner2Name}
+                </span>
+                <p className="text-xs text-white leading-relaxed">{partnerAnswerObj.text}</p>
+              </motion.div>
+            ) : (
+              <div className="bg-black/30 border border-white/5 rounded-2xl p-3 flex items-center gap-2 text-xs text-white/50 italic">
+                <Lock size={13} />
+                <span>In attesa della risposta del tuo partner per sbloccare...</span>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+
+      {/* COUNTDOWN MULTIPLI */}
+      <div className="mb-6 space-y-2.5">
+        <div className="flex items-center justify-between px-1">
+          <p className="text-[10px] uppercase opacity-70 tracking-wider font-bold">
+            I Nostri Countdown ({countdowns.length})
+          </p>
+          <button
+            onClick={openAddCountdown}
+            className="flex items-center gap-1 bg-white/15 hover:bg-white/25 border border-white/15 px-2.5 py-1 rounded-full text-[11px] font-bold active:scale-95 transition"
+          >
+            <Plus size={12} /> Aggiungi
+          </button>
+        </div>
+
+        {countdowns.length === 0 ? (
+          <div
+            onClick={openAddCountdown}
+            className="bg-gradient-to-r from-red-600/20 to-purple-600/20 backdrop-blur-md p-4 rounded-3xl border border-white/10 flex justify-between items-center cursor-pointer"
+          >
+            <div>
+              <p className="font-bold text-sm">Nessun countdown attivo</p>
+              <p className="text-xs text-white/60 mt-0.5">Tocca qui per aggiungere una data speciale</p>
+            </div>
+            <Plus size={18} className="text-red-400" />
+          </div>
+        ) : (
+          <div className="space-y-2.5">
+            {countdowns.map((cd) => (
+              <div
+                key={cd.id}
+                className="bg-gradient-to-r from-red-600/20 to-purple-600/20 backdrop-blur-md p-4 rounded-3xl border border-white/10 flex justify-between items-center"
+              >
+                <div className="pr-2">
+                  <p className="font-bold text-base leading-tight">{cd.title}</p>
+                  <p className="text-sm font-mono text-red-400 mt-1 font-bold">
+                    {getCountdownString(cd.date)}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    onClick={() => openEditCountdown(cd)}
+                    className="p-2 bg-white/10 rounded-full hover:bg-white/20 transition-colors"
+                    aria-label="Modifica countdown"
+                  >
+                    <Edit2 size={14} />
+                  </button>
+                  <button
+                    onClick={() => handleDeleteCountdown(cd.id)}
+                    className="p-2 bg-red-500/15 text-red-300 rounded-full hover:bg-red-500/30 transition-colors"
+                    aria-label="Elimina countdown"
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Pulsantone Cuore */}
@@ -326,93 +641,173 @@ export default function Home({ messages, userName, coupleId, coupleData }: any) 
         })}
       </div>
 
-      {/* Modal Visualizzazione Dettagli Attività Live */}
-      <AnimatePresence>
-        {selectedLiveMessage && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[150] bg-black/90 backdrop-blur-md p-6 flex flex-col justify-center items-center"
-          >
-            <button
-              onClick={() => setSelectedLiveMessage(null)}
-              className="absolute top-6 right-6 bg-white/10 p-3 rounded-full text-white"
-            >
-              <X size={20} />
-            </button>
+      {/* MODALI GLOBALI SOPRA LA BARRA DI NAVIGAZIONE */}
+      {createPortal(
+        <>
+          {/* Modale Aggiungi / Modifica Countdown */}
+          <AnimatePresence>
+            {isCountdownModalOpen && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                onClick={() => setIsCountdownModalOpen(false)}
+                className="fixed inset-0 z-[300] bg-black/80 backdrop-blur-md p-6 flex items-center justify-center text-white"
+              >
+                <motion.form
+                  initial={{ scale: 0.95, y: 15 }}
+                  animate={{ scale: 1, y: 0 }}
+                  exit={{ scale: 0.95, y: 15 }}
+                  onSubmit={handleSaveCountdown}
+                  onClick={(e) => e.stopPropagation()}
+                  className="w-full max-w-sm bg-zinc-900 border border-white/15 rounded-3xl p-5 space-y-4 shadow-2xl"
+                >
+                  <div className="flex items-center justify-between border-b border-white/10 pb-3">
+                    <h3 className="text-base font-bold text-red-400">
+                      {editingCountdownId ? 'Modifica Countdown' : 'Nuovo Countdown'}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => setIsCountdownModalOpen(false)}
+                      className="w-8 h-8 rounded-full bg-white/10 flex items-center justify-center"
+                    >
+                      <X size={16} />
+                    </button>
+                  </div>
 
-            <div className="w-full max-w-sm bg-white/5 border border-white/10 p-4 rounded-3xl flex flex-col gap-4 text-center">
-              <div>
-                <p className="text-lg font-bold text-red-400">{selectedLiveMessage.sender}</p>
-                <p className="text-[10px] opacity-50">
-                  {selectedLiveMessage.timestamp?.toDate
-                    ? selectedLiveMessage.timestamp.toDate().toLocaleString('it-IT')
-                    : new Date().toLocaleString('it-IT')}
-                </p>
-              </div>
+                  <div>
+                    <label className="block text-xs text-white/60 mb-1">Titolo evento</label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="Es. Il nostro prossimo viaggio"
+                      value={cdTitleInput}
+                      onChange={(e) => setCdTitleInput(e.target.value)}
+                      className="w-full bg-white/10 border border-white/15 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-red-400"
+                    />
+                  </div>
 
-              {selectedLiveMessage.img ? (
-                <div className="w-full max-h-[50vh] rounded-2xl overflow-hidden bg-black/20 border border-white/10 flex items-center justify-center">
-                  <img
-                    src={selectedLiveMessage.img}
-                    alt="Foto Live"
-                    className="w-full h-full object-contain"
+                  <div>
+                    <label className="block text-xs text-white/60 mb-1">Data e ora</label>
+                    <input
+                      type="datetime-local"
+                      required
+                      value={cdDateInput}
+                      onChange={(e) => setCdDateInput(e.target.value)}
+                      className="w-full bg-white/10 border border-white/15 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-red-400"
+                    />
+                  </div>
+
+                  <div className="flex gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setIsCountdownModalOpen(false)}
+                      className="flex-1 py-2.5 rounded-xl bg-white/10 text-xs font-bold"
+                    >
+                      Annulla
+                    </button>
+                    <button
+                      type="submit"
+                      className="flex-1 py-2.5 rounded-xl bg-red-600 text-xs font-bold shadow-lg"
+                    >
+                      Salva
+                    </button>
+                  </div>
+                </motion.form>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Modal Visualizzazione Dettagli Attività Live */}
+          <AnimatePresence>
+            {selectedLiveMessage && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="fixed inset-0 z-[300] bg-black/90 backdrop-blur-md p-6 flex flex-col justify-center items-center text-white"
+              >
+                <button
+                  onClick={() => setSelectedLiveMessage(null)}
+                  className="absolute top-6 right-6 bg-white/10 p-3 rounded-full text-white"
+                >
+                  <X size={20} />
+                </button>
+
+                <div className="w-full max-w-sm bg-white/5 border border-white/10 p-4 rounded-3xl flex flex-col gap-4 text-center">
+                  <div>
+                    <p className="text-lg font-bold text-red-400">{selectedLiveMessage.sender}</p>
+                    <p className="text-[10px] opacity-50">
+                      {selectedLiveMessage.timestamp?.toDate
+                        ? selectedLiveMessage.timestamp.toDate().toLocaleString('it-IT')
+                        : new Date().toLocaleString('it-IT')}
+                    </p>
+                  </div>
+
+                  {selectedLiveMessage.img ? (
+                    <div className="w-full max-h-[50vh] rounded-2xl overflow-hidden bg-black/20 border border-white/10 flex items-center justify-center">
+                      <img
+                        src={selectedLiveMessage.img}
+                        alt="Foto Live"
+                        className="w-full h-full object-contain"
+                      />
+                    </div>
+                  ) : (
+                    <div className="text-6xl my-4 animate-pulse">❤️</div>
+                  )}
+
+                  {selectedLiveMessage.text && (
+                    <div className="bg-black/30 p-4 rounded-xl border border-white/5">
+                      <p className="text-sm text-white text-left italic">
+                        "{selectedLiveMessage.text}"
+                      </p>
+                    </div>
+                  )}
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
+          {/* Modal Invio Foto */}
+          <AnimatePresence>
+            {tempImg && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                className="fixed inset-0 z-[300] bg-black/90 backdrop-blur-md p-6 flex flex-col justify-center text-white"
+              >
+                <img src={tempImg} className="w-full rounded-3xl mb-4 max-h-[60vh] object-contain" />
+                <div className="flex gap-2 mb-4">
+                  <input
+                    placeholder="Aggiungi messaggio..."
+                    value={textMsg}
+                    onChange={(e) => setTextMsg(e.target.value)}
+                    className="bg-white/5 p-4 rounded-2xl flex-1 text-sm text-white focus:outline-none border border-white/10"
                   />
                 </div>
-              ) : (
-                <div className="text-6xl my-4 animate-pulse">❤️</div>
-              )}
-
-              {selectedLiveMessage.text && (
-                <div className="bg-black/30 p-4 rounded-xl border border-white/5">
-                  <p className="text-sm text-white text-left italic">
-                    "{selectedLiveMessage.text}"
-                  </p>
+                <div className="flex gap-2">
+                  <button
+                    onClick={() => setTempImg(null)}
+                    disabled={isUploading}
+                    className="bg-white/10 flex-1 py-4 rounded-2xl font-bold text-sm"
+                  >
+                    Annulla
+                  </button>
+                  <button
+                    onClick={() => sendAction(tempImg, textMsg)}
+                    disabled={isUploading}
+                    className="bg-red-600 flex-[2] py-4 rounded-2xl font-bold text-sm"
+                  >
+                    {isUploading ? 'Invio in corso...' : 'Invia'}
+                  </button>
                 </div>
-              )}
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
-
-      {/* Modal Invio Foto */}
-      <AnimatePresence>
-        {tempImg && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="fixed inset-0 z-[100] bg-black/90 backdrop-blur-md p-6 flex flex-col justify-center"
-          >
-            <img src={tempImg} className="w-full rounded-3xl mb-4 max-h-[60vh] object-contain" />
-            <div className="flex gap-2 mb-4">
-              <input
-                placeholder="Aggiungi messaggio..."
-                value={textMsg}
-                onChange={(e) => setTextMsg(e.target.value)}
-                className="bg-white/5 p-4 rounded-2xl flex-1 text-sm text-white focus:outline-none border border-white/10"
-              />
-            </div>
-            <div className="flex gap-2">
-              <button
-                onClick={() => setTempImg(null)}
-                disabled={isUploading}
-                className="bg-white/10 flex-1 py-4 rounded-2xl font-bold text-sm"
-              >
-                Annulla
-              </button>
-              <button
-                onClick={() => sendAction(tempImg, textMsg)}
-                disabled={isUploading}
-                className="bg-red-600 flex-[2] py-4 rounded-2xl font-bold text-sm"
-              >
-                {isUploading ? 'Invio in corso...' : 'Invia'}
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </>,
+        document.body
+      )}
     </div>
   );
 }

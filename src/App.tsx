@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { onAuthStateChanged, type User } from 'firebase/auth';
-import { collection, doc, getDoc, onSnapshot, query, orderBy, limit } from 'firebase/firestore';
+import { collection, doc, getDoc, onSnapshot, query, orderBy } from 'firebase/firestore';
 import Home from './Home';
 import Gallery from './Gallery';
 import Memories from './Memories';
@@ -24,7 +24,7 @@ const PageTransition = ({ children }: { children: React.ReactNode }) => (
   </motion.div>
 );
 
-function AnimatedRoutes({ messages, userName, setUnreadBadge, coupleId, coupleData }: any) {
+function AnimatedRoutes({ messages, userName, userId, setUnreadBadge, coupleId, coupleData }: any) {
   const location = useLocation();
 
   useEffect(() => {
@@ -57,6 +57,7 @@ function AnimatedRoutes({ messages, userName, setUnreadBadge, coupleId, coupleDa
               <Home
                 messages={messages}
                 userName={userName}
+                userId={userId}
                 coupleId={coupleId}
                 coupleData={coupleData}
               />
@@ -156,7 +157,7 @@ export default function App() {
       ? collection(db, 'messages')
       : collection(db, 'couples', coupleId, 'messages');
 
-    const q = query(messagesRef, orderBy('timestamp', 'desc'), limit(60));
+    const q = query(messagesRef, orderBy('timestamp', 'desc'));
     const unsubscribe = onSnapshot(q, (snapshot) => {
       setMessages(snapshot.docs.map((d) => ({ id: d.id, ...d.data() })));
     });
@@ -229,6 +230,7 @@ export default function App() {
             <AnimatedRoutes
               messages={messages}
               userName={userName}
+              userId={user?.uid}
               setUnreadBadge={setUnreadBadge}
               coupleId={coupleId}
               coupleData={coupleData}
