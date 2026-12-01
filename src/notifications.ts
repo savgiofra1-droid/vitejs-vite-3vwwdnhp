@@ -106,15 +106,26 @@ export async function sendPushToPartner({
 }
 
 export async function sendTestPush(token: string, userName: string) {
-  const res = await fetch('/api/notify', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      tokens: [token],
-      title: `Ciao ${userName} ❤️`,
-      body: 'Le notifiche push funzionano anche ad app chiusa!',
-      url: '/',
-    }),
-  });
-  return res.ok;
+  try {
+    const res = await fetch('/api/notify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        tokens: [token],
+        title: `Ciao ${userName} ❤️`,
+        body: 'Le notifiche push funzionano anche ad app chiusa!',
+        url: '/',
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        ok: false,
+        message: data.error || `Errore HTTP ${res.status} da /api/notify`,
+      };
+    }
+    return { ok: true, message: 'Notifica di test inviata! Controlla la barra del telefono.' };
+  } catch (err: any) {
+    return { ok: false, message: err?.message || 'Errore di rete verso /api/notify' };
+  }
 }

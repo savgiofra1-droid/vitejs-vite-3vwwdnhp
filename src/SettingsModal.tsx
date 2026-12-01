@@ -48,12 +48,8 @@ export default function SettingsModal({
   const handleTestNotification = async () => {
     if (!mySavedToken) return;
     setNotifLoading(true);
-    const ok = await sendTestPush(mySavedToken, userName);
-    setNotifMsg(
-      ok
-        ? 'Notifica di test inviata! Controlla la barra del telefono.'
-        : 'Errore invio test: controlla le variabili su Vercel.'
-    );
+    const res = await sendTestPush(mySavedToken, userName);
+    setNotifMsg(res.message);
     setNotifLoading(false);
   };
 

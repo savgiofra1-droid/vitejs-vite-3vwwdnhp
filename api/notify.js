@@ -13,7 +13,7 @@ async function getAccessToken(clientEmail, privateKey) {
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: 'RS256', typ: 'JWT' };
   const claimSet = {
-    iss: clientEmail,
+    iss: clientEmail.trim().replace(/^["']|["']$/g, ''),
     scope: 'https://www.googleapis.com/auth/firebase.messaging',
     aud: 'https://oauth2.googleapis.com/token',
     iat: now,
@@ -40,7 +40,7 @@ async function getAccessToken(clientEmail, privateKey) {
 
   const tokenData = await tokenRes.json();
   if (!tokenData.access_token) {
-    throw new Error(`Errore OAuth2: ${JSON.stringify(tokenData)}`);
+    throw new Error(`OAuth2: ${tokenData.error_description || JSON.stringify(tokenData)}`);
   }
   return tokenData.access_token;
 }
@@ -59,15 +59,25 @@ export default async function handler(req, res) {
       return res.status(200).json({ sent: 0, message: 'Nessun destinatario attivo' });
     }
 
-    const projectId = process.env.FIREBASE_PROJECT_ID;
-    const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
-    const rawKey = process.env.FIREBASE_PRIVATE_KEY;
+    const projectId = (process.env.FIREBASE_PROJECT_ID || '')
+      .trim()
+      .replace(/^["']|["']$/g, '');
+    const clientEmail = (process.env.FIREBASE_CLIENT_EMAIL || '')
+      .trim()
+      .replace(/^["']|["']$/g, '');
+    const rawKey = process.env.FIREBASE_PRIVATE_KEY || '';
 
     if (!projectId || !clientEmail || !rawKey) {
-      return res.status(500).json({ error: 'Variabili Firebase mancanti su Vercel' });
+      return res.status(500).json({
+        error: `Variabili mancanti su Vercel (ID:${!!projectId}, Email:${!!clientEmail}, Key:${!!rawKey})`,
+      });
     }
 
-    const privateKey = rawKey.replace(/\\n/g, '\n');
+    const privateKey = rawKey
+      .trim()
+      .replace(/^["']|["']$/g, '')
+      .replace(/\\n/g, '\n');
+
     const accessToken = await getAccessToken(clientEmail, privateKey);
 
     const uniqueTokens = [...new Set(tokens.filter(Boolean))];
@@ -93,25 +103,16 @@ export default async function handler(req, res) {
                 },
                 android: {
                   priority: 'high',
-                  notification: {
-                    sound: 'default',
-                  },
+                  notification: { sound: 'default' },
                 },
                 apns: {
-                  headers: {
-                    'apns-priority': '10',
-                  },
+                  headers: { 'apns-priority': '10' },
                   payload: {
-                    aps: {
-                      sound: 'default',
-                      badge: 1,
-                    },
+                    aps: { sound: 'default', badge: 1 },
                   },
                 },
                 webpush: {
-                  fcm_options: {
-                    link: url || '/',
-                  },
+                  fcm_options: { link: url || '/' },
                 },
               },
             }),
@@ -121,9 +122,16 @@ export default async function handler(req, res) {
       })
     );
 
+    const firstError = results.find((r) => r.error);
+    if (firstError) {
+      return res.status(400).json({
+        error: `Firebase FCM: ${firstError.error.message || JSON.stringify(firstError.error)}`,
+      });
+    }
+
     return res.status(200).json({ success: true, results });
   } catch (err) {
     console.error('Errore invio notifica:', err);
-    return res.status(500).json({ error: err.message || 'Errore interno' });
+    return res.status(500).json({ error: err.message || 'Errore interno server' });
   }
 }
