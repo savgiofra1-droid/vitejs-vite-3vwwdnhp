@@ -1,10 +1,43 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { createPortal } from 'react-dom';
-import { collection, query, orderBy, limit, onSnapshot, doc, updateDoc } from 'firebase/firestore';
-import { auth, db } from './firebase';
+import {
+  collection,
+  query,
+  orderBy,
+  limit,
+  onSnapshot,
+  doc,
+  updateDoc,
+  addDoc,
+  serverTimestamp,
+} from 'firebase/firestore';
+import { ref, uploadString, getDownloadURL } from 'firebase/storage';
+import { auth, db, storage } from './firebase';
 import { sendPushToPartner } from './notifications';
 import { CornerDownRight, Send, X, Gift, Image as ImageIcon, MessageSquare } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
+
+// Ridimensiona la foto (max 800px, JPEG) prima di caricarla
+function compressPhoto(file: File) {
+  return new Promise<string>((resolve, reject) => {
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      const scale = Math.min(1, 800 / Math.max(img.width, img.height));
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext('2d')?.drawImage(img, 0, 0, canvas.width, canvas.height);
+      URL.revokeObjectURL(url);
+      resolve(canvas.toDataURL('image/jpeg', 0.7));
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      reject(new Error('Foto non leggibile'));
+    };
+    img.src = url;
+  });
+}
 
 interface ChatProps {
   userName: string;
@@ -23,6 +56,12 @@ export default function Chat({ userName, coupleId, coupleData }: ChatProps) {
 
   const [giftPopup, setGiftPopup] = useState<any | null>(null);
   const [isGiftOpened, setIsGiftOpened] = useState(false);
+
+  // Barra di invio rapido
+  const [newText, setNewText] = useState('');
+  const [newPhoto, setNewPhoto] = useState<string | null>(null);
+  const [isSending, setIsSending] = useState(false);
+  const photoInputRef = useRef<HTMLInputElement>(null);
 
   const chatEndRef = useRef<HTMLDivElement>(null);
   const isInitialMount = useRef(true);
@@ -94,6 +133,63 @@ export default function Chat({ userName, coupleId, coupleData }: ChatProps) {
     }
   };
 
+  const handlePhotoPick = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      setNewPhoto(await compressPhoto(file));
+    } catch (error) {
+      console.error(error);
+      alert('Non riesco a leggere questa foto. Provane un’altra.');
+    }
+  };
+
+  const handleSend = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const text = newText.trim();
+    if ((!text && !newPhoto) || !coupleId || isSending) return;
+    try {
+      setIsSending(true);
+      let imgUrl: string | null = null;
+      if (newPhoto) {
+        const path = isLegacy
+          ? `uploads/${Date.now()}_${userName}.jpg`
+          : `couples/${coupleId}/uploads/${Date.now()}_${userName}.jpg`;
+        const storageRef = ref(storage, path);
+        await uploadString(storageRef, newPhoto, 'data_url');
+        imgUrl = await getDownloadURL(storageRef);
+      }
+
+      const messagesRef = isLegacy
+        ? collection(db, 'messages')
+        : collection(db, 'couples', coupleId, 'messages');
+
+      await addDoc(messagesRef, {
+        sender: userName,
+        img: imgUrl,
+        text,
+        timestamp: serverTimestamp(),
+      });
+
+      sendPushToPartner({
+        coupleData,
+        senderId: auth.currentUser?.uid,
+        title: `${userName} ❤️`,
+        body: text || 'Ti ha inviato una foto!',
+        url: '/chat',
+      });
+
+      setNewText('');
+      setNewPhoto(null);
+    } catch (error) {
+      console.error('Errore invio messaggio:', error);
+      alert('Invio non riuscito. Controlla la connessione e riprova.');
+    } finally {
+      setIsSending(false);
+    }
+  };
+
   const formatDateSeparator = (date: Date) => {
     const today = new Date();
     const yesterday = new Date();
@@ -142,7 +238,7 @@ export default function Chat({ userName, coupleId, coupleData }: ChatProps) {
       </div>
 
       {activeTab === 'bacheca' ? (
-        <div className="flex-1 overflow-y-auto p-4 space-y-6 pb-28 scroll-smooth">
+        <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-6 pb-4 scroll-smooth">
           {displayMessages.length >= msgLimit && (
             <div className="text-center py-2">
               <button
@@ -258,7 +354,7 @@ export default function Chat({ userName, coupleId, coupleData }: ChatProps) {
             <div className="flex flex-col items-center justify-center h-64 text-center opacity-50">
               <ImageIcon size={42} className="mb-3" />
               <p className="text-sm font-semibold">Nessuna foto inviata con il cuore</p>
-              <p className="text-xs mt-1">Invia "Cuore con Foto" dalla Home per vederle qui!</p>
+              <p className="text-xs mt-1">Le foto che vi inviate compaiono qui!</p>
             </div>
           ) : (
             <div className="grid grid-cols-3 gap-2">
@@ -288,6 +384,62 @@ export default function Chat({ userName, coupleId, coupleData }: ChatProps) {
             </div>
           )}
         </div>
+      )}
+
+      {/* Barra di invio rapido, sopra la navigazione */}
+      {activeTab === 'bacheca' && (
+        <form
+          onSubmit={handleSend}
+          className="shrink-0 mb-24 px-3 py-2 bg-black/55 backdrop-blur-md border-t border-white/10"
+        >
+          {newPhoto && (
+            <div className="relative inline-block mb-2">
+              <img
+                src={newPhoto}
+                alt="Anteprima"
+                className="h-20 rounded-xl border border-white/15"
+              />
+              <button
+                type="button"
+                onClick={() => setNewPhoto(null)}
+                disabled={isSending}
+                aria-label="Rimuovi foto"
+                className="absolute -top-2 -right-2 bg-red-600 p-1 rounded-full"
+              >
+                <X size={12} />
+              </button>
+            </div>
+          )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => photoInputRef.current?.click()}
+              disabled={isSending}
+              aria-label="Aggiungi foto"
+              className="shrink-0 w-10 h-10 rounded-full bg-white/10 border border-white/15 flex items-center justify-center active:scale-95 disabled:opacity-40"
+            >
+              <ImageIcon size={18} />
+            </button>
+            <input
+              type="text"
+              value={newText}
+              onChange={(e) => setNewText(e.target.value)}
+              placeholder={isSending ? 'Invio in corso...' : 'Scrivi un messaggio...'}
+              className="flex-1 min-w-0 h-10 bg-white/10 border border-white/15 rounded-full px-4 text-base text-white placeholder-white/40 focus:outline-none focus:border-red-400"
+            />
+            <button
+              type="submit"
+              disabled={isSending || (!newText.trim() && !newPhoto)}
+              aria-label="Invia"
+              className="shrink-0 w-10 h-10 rounded-full bg-red-600 flex items-center justify-center active:scale-95 disabled:opacity-40"
+            >
+              <Send size={16} />
+            </button>
+          </div>
+
+          <input type="file" ref={photoInputRef} hidden accept="image/*" onChange={handlePhotoPick} />
+        </form>
       )}
 
       {createPortal(
