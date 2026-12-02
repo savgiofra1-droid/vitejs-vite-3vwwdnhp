@@ -9,12 +9,16 @@ function base64UrlEncode(input) {
     .replace(/\//g, '_');
 }
 
-async function getAccessToken(clientEmail, privateKey) {
+export async function getAccessToken(
+  clientEmail,
+  privateKey,
+  scope = 'https://www.googleapis.com/auth/firebase.messaging'
+) {
   const now = Math.floor(Date.now() / 1000);
   const header = { alg: 'RS256', typ: 'JWT' };
   const claimSet = {
     iss: clientEmail,
-    scope: 'https://www.googleapis.com/auth/firebase.messaging',
+    scope,
     aud: 'https://oauth2.googleapis.com/token',
     iat: now - 60,
     exp: now + 3500,
@@ -121,8 +125,14 @@ export default async function handler(req, res) {
       })
     );
 
+    // Scrive nei log di Vercel perché un invio è fallito (senza mostrare il token)
+    results.forEach((r, i) => {
+      if (r.error) console.error(`FCM destinatario ${i + 1}:`, r.error.status, r.error.message);
+    });
+
+    // Errore solo se non è partita nessuna notifica
     const firstError = results.find((r) => r.error);
-    if (firstError) {
+    if (firstError && results.every((r) => r.error)) {
       return res.status(400).json({
         error: `Firebase FCM: ${firstError.error.message || JSON.stringify(firstError.error)}`,
       });

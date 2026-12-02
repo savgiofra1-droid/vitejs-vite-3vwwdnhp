@@ -255,11 +255,15 @@ export default function Home({ messages, userName, userId, coupleId, coupleData 
         { merge: true }
       );
 
+      const partnerHasAnswered = Object.keys(existingAnswers).some((k) => k !== answerKey);
+
       sendPushToPartner({
         coupleData,
         senderId: userId,
-        title: 'Domanda del Giorno ✨',
-        body: `${activeUserName} ha risposto! Rispondi anche tu per sbloccare.`,
+        title: partnerHasAnswered ? 'Risposte sbloccate! 🔓' : 'Domanda del Giorno ✨',
+        body: partnerHasAnswered
+          ? `${activeUserName} ha risposto: apri l'app per leggere la risposta.`
+          : `${activeUserName} ha risposto! Rispondi anche tu per sbloccare.`,
         url: '/',
       });
 

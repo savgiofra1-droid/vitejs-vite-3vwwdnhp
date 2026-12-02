@@ -12,7 +12,7 @@ firebase.initializeApp({
 
 const messaging = firebase.messaging();
 
-const CACHE_NAME = 'mi-manchi-cache-v1';
+const CACHE_NAME = 'mi-manchi-cache-v2';
 const APP_SHELL = ['/', '/index.html', '/manifest.json'];
 
 self.addEventListener('install', (event) => {
@@ -37,7 +37,23 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
 
-  // Cache-First per immagini (Firebase Storage e icone locali): scarica 1 volta sola
+  // La pagina si scarica prima da internet; la cache serve solo offline
+  if (req.mode === 'navigate') {
+    event.respondWith(
+      fetch(req)
+        .then((res) => {
+          if (res.ok) {
+            const copy = res.clone();
+            caches.open(CACHE_NAME).then((c) => c.put('/index.html', copy));
+          }
+          return res;
+        })
+        .catch(() => caches.match('/index.html'))
+    );
+    return;
+  }
+
+  // Cache-First per immagini (Firebase Storage e icone locali)
   if (
     req.destination === 'image' ||
     url.hostname.includes('firebasestorage.googleapis.com')
@@ -57,7 +73,7 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Stale-While-Revalidate per i file dell'app (apertura istantanea + aggiornamento in background)
+  // Stale-While-Revalidate per risorse statiche dell'app
   if (url.origin === self.location.origin && !url.pathname.startsWith('/api/')) {
     event.respondWith(
       caches.match(req).then((cached) => {
@@ -78,18 +94,14 @@ self.addEventListener('fetch', (event) => {
 });
 
 messaging.onBackgroundMessage((payload) => {
-  const title = payload.notification?.title || 'App Mi manchi ❤️';
-  const options = {
-    body: payload.notification?.body || 'Nuovo aggiornamento dal tuo partner!',
-    icon: '/nostra-foto.jpg',
-    badge: '/nostra-foto.jpg',
-    vibrate: [200, 100, 200],
-    data: {
-      url: payload.data?.url || '/',
-    },
-  };
+  // Se c'è "notification", la mostra già Firebase: evitiamo il doppione
+  if (payload.notification) return;
 
-  self.registration.showNotification(title, options);
+  self.registration.showNotification(payload.data?.title || 'App Mi manchi ❤️', {
+    body: payload.data?.body || 'Nuovo aggiornamento dal tuo partner!',
+    icon: '/nostra-foto.jpg',
+    data: { url: payload.data?.url || '/' },
+  });
 });
 
 self.addEventListener('notificationclick', (event) => {

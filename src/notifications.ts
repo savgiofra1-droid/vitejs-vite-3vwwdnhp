@@ -23,7 +23,10 @@ export async function enablePushNotifications(userId: string, coupleId: string) 
       };
     }
 
-    const permission = await Notification.requestPermission();
+    const permission =
+      Notification.permission === 'granted'
+        ? 'granted'
+        : await Notification.requestPermission();
     if (permission !== 'granted') {
       return {
         ok: false,
@@ -69,6 +72,12 @@ export async function enablePushNotifications(userId: string, coupleId: string) 
   }
 }
 
+// Risalva il token a ogni apertura, se il permesso è già stato concesso
+export async function refreshPushToken(userId: string, coupleId: string) {
+  if (!('Notification' in window) || Notification.permission !== 'granted') return;
+  await enablePushNotifications(userId, coupleId);
+}
+
 export async function sendPushToPartner({
   coupleData,
   senderId,
@@ -90,7 +99,7 @@ export async function sendPushToPartner({
 
     if (partnerTokens.length === 0) return;
 
-    await fetch('/api/notify', {
+    const res = await fetch('/api/notify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -100,6 +109,7 @@ export async function sendPushToPartner({
         url,
       }),
     });
+    if (!res.ok) console.error('Notifica non inviata:', await res.text());
   } catch (err) {
     console.error('Errore invio notifica al partner:', err);
   }

@@ -11,6 +11,7 @@ import BottomNav from './BottomNav';
 import AuthScreen from './AuthScreen';
 import SettingsModal from './SettingsModal';
 import { auth, db } from './firebase';
+import { refreshPushToken } from './notifications';
 
 const PageTransition = ({ children }: { children: React.ReactNode }) => (
   <motion.div
@@ -168,6 +169,10 @@ export default function App() {
     });
     return () => unsubscribe();
   }, [coupleId, coupleData?.isLegacy]);
+
+  useEffect(() => {
+    if (user?.uid && coupleId) refreshPushToken(user.uid, coupleId);
+  }, [user?.uid, coupleId]);
 
   const handlePaired = (newCoupleId: string, newName: string) => {
     setCoupleId(newCoupleId);
